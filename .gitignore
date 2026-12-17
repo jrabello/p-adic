@@ -1,2 +1,4 @@
 node_modules/
 *.png
+# The README shows this render, so it is tracked.
+!examples/boxes.png

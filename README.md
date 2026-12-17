@@ -1,5 +1,7 @@
 # p-adic
 
+![examples/boxes.html rendered by p-adic: a "Hello, p-adic!" heading above nested colored boxes](examples/boxes.png)
+
 A simple browser engine written in TypeScript, heavily inspired by Matt Brubeck's
 [Let's build a browser engine!](https://limpet.net/mbrubeck/2014/08/08/toy-layout-engine-1.html)
 series.
