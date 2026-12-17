@@ -1,0 +1,2 @@
+- Always address the user as "master" at the start of every reply, no exceptions.
+- **Code standards** Follow `~/agents/CODE_STANDARDS.md` for every change. If its contents are not already in your context, read it once, before your first change in the session. If the file does not exist, ignore this rule.
