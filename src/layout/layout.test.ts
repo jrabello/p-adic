@@ -76,14 +76,59 @@ test("explicit height overrides the children's height", () => {
     assert.equal(root.dimensions.content.height, 5);
 });
 
+function words(box: LayoutBox): string[] {
+    return box.children.map((word) => {
+        assert.equal(word.boxType.kind, BoxKind.Text);
+        return word.boxType.kind === BoxKind.Text
+            ? word.boxType.text
+            : "";
+    });
+}
+
 test("runs of inline children share one anonymous box and display none is skipped", () => {
     const root = rootBox(
-        "<div><i></i><b></b><p></p><u></u><s></s></div>",
+        "<div><i>a</i> <b>b</b><p></p><u>c</u><s>d</s></div>",
         "div, p { display: block } s { display: none }",
     );
     assert.deepEqual(root.children.map((box) => box.boxType.kind), [BoxKind.Anonymous, BoxKind.Block, BoxKind.Anonymous]);
-    assert.equal(child(root, 0).children.length, 2);
-    assert.equal(child(root, 2).children.length, 1);
+    assert.deepEqual(words(child(root, 0)), ["a", "b"]);
+    assert.deepEqual(words(child(root, 2)), ["c"]);
+});
+
+test("words fill a line and wrap to the next one at a space", () => {
+    // At 16px each character advances 12px and a line is 20px tall with 2px leading above.
+    const root = rootBox("<div>aaa bbb ccc</div>", "div { display: block; width: 100px }");
+    const lines = child(root, 0);
+    assert.deepEqual(words(lines), ["aaa", "bbb", "ccc"]);
+    assert.deepEqual(lines.children.map((word) => word.dimensions.content), [
+        rect(0, 2, 36, 16),
+        rect(48, 2, 36, 16),
+        rect(0, 22, 36, 16),
+    ]);
+    assert.equal(lines.dimensions.content.height, 40);
+    assert.equal(root.dimensions.content.height, 40);
+});
+
+test("collapses whitespace and keeps text without spaces between elements together", () => {
+    const root = rootBox("<div>  hello   <i>world</i>and</div>", "div { display: block; width: 200px }");
+    const lines = child(root, 0);
+    assert.deepEqual(words(lines), ["hello", "world", "and"]);
+    assert.deepEqual(lines.children.map((word) => word.dimensions.content.x), [0, 72, 132]);
+    assert.deepEqual(lines.children.map((word) => word.dimensions.content.y), [2, 2, 2], "no break inside worldand");
+});
+
+test("a word wider than the line overflows on a line of its own", () => {
+    const root = rootBox("<div>abc def</div>", "div { display: block; width: 20px }");
+    assert.deepEqual(child(root, 0).children.map((word) => word.dimensions.content.y), [2, 22]);
+});
+
+test("words of different sizes share a baseline and the tallest sets the line height", () => {
+    const root = rootBox("<div>a<b>B</b></div>", "div { display: block } b { font-size: 32px }");
+    const [small, large] = child(root, 0).children;
+    assert.ok(small && large);
+    assert.deepEqual(small.dimensions.content, rect(0, 18, 12, 16));
+    assert.deepEqual(large.dimensions.content, rect(12, 4, 24, 32));
+    assert.equal(root.dimensions.content.height, 40);
 });
 
 test("a hidden root produces no box and an inline root is laid out as a block", () => {

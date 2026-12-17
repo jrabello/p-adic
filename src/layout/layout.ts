@@ -1,12 +1,33 @@
 import { ValueKind, type CssValue } from "../css/types.ts";
-import { displayOf, lookup } from "../style/style.ts";
+import { NodeKind } from "../dom/types.ts";
+import { fontMetrics, textWidth } from "../font/font.ts";
+import type { FontMetrics } from "../font/types.ts";
+import { displayOf, fontSizeOf, lookup } from "../style/style.ts";
 import type { StyledNode } from "../style/types.ts";
-import { BoxKind, type BoxType, type Dimensions, type EdgeSizes, type LayoutBox, type Rect, type Viewport } from "./types.ts";
+import { BoxKind, type Dimensions, type EdgeSizes, type LayoutBox, type Rect, type Viewport } from "./types.ts";
 
 /** The box tree before layout: which boxes exist and how they nest. */
 type BoxTree = {
-    readonly boxType: BoxType;
+    readonly boxType:
+        | { readonly kind: typeof BoxKind.Block; readonly styled: StyledNode }
+        | { readonly kind: typeof BoxKind.Inline; readonly styled: StyledNode }
+        | { readonly kind: typeof BoxKind.Anonymous };
     readonly children: readonly BoxTree[];
+};
+
+/** A word to set, and whether collapsed white space separates it from the word before. */
+type Word = {
+    readonly text: string;
+    readonly styled: StyledNode;
+    readonly isAfterSpace: boolean;
+};
+
+/** A word positioned on a line, `x` pixels from the line's start. */
+type PlacedWord = {
+    readonly word: Word;
+    readonly x: number;
+    readonly width: number;
+    readonly metrics: FontMetrics;
 };
 
 /** Where a box goes: its containing block's content x and width, and the next free y in it. */
@@ -27,10 +48,10 @@ const noEdges: EdgeSizes = { top: 0, right: 0, bottom: 0, left: 0 };
 /**
  * Lays out the styled tree in normal flow, following CSS 2.1 §10.3.3 (block widths) and §10.6.3
  * (block heights). Block boxes stack vertically; each run of inline children of a block box is
- * wrapped in one anonymous block box. Vertical margins do not collapse. Inline layout is not
- * implemented yet: inline boxes and text take no space. The root is always laid out as a block
- * box (CSS Display 3 §2.7, the root element's display is blockified). Returns undefined when the
- * root has `display: none`.
+ * wrapped in one anonymous block box, which sets their text in lines (see `layoutLines`).
+ * Vertical margins do not collapse. The root is always laid out as a block box (CSS Display 3
+ * §2.7, the root element's display is blockified). Returns undefined when the root has
+ * `display: none`.
  */
 export function layoutTree(root: StyledNode, viewport: Viewport): LayoutBox | undefined {
     if (displayOf(root) === "none") {
@@ -96,19 +117,17 @@ function layoutBox(tree: BoxTree, container: Placement): LayoutBox {
             return layoutBlock(tree, tree.boxType.styled, container);
         }
         case BoxKind.Anonymous: {
-            return layoutBlock(tree, undefined, container);
+            return layoutLines(tree, container);
         }
         case BoxKind.Inline: {
-            return layoutInline(tree, container);
+            throw new Error("invariant violated: inline boxes are laid out by their anonymous box");
         }
     }
 }
 
-/** Places a block or anonymous box (which has no styles) and stacks its children inside it. */
-function layoutBlock(tree: BoxTree, styled: StyledNode | undefined, container: Placement): LayoutBox {
-    const value = (names: readonly string[], fallback: CssValue) => (styled
-        ? lookup(styled, names, fallback)
-        : fallback);
+/** Places a block box and stacks its children inside it. */
+function layoutBlock(tree: BoxTree, styled: StyledNode, container: Placement): LayoutBox {
+    const value = (names: readonly string[], fallback: CssValue) => lookup(styled, names, fallback);
     const edge = (prefix: string, suffix: string) => (side: string) =>
         value([`${prefix}-${side}${suffix}`, `${prefix}${suffix}`], zeroPixels);
     const margin = edge("margin", "");
@@ -136,7 +155,7 @@ function layoutBlock(tree: BoxTree, styled: StyledNode | undefined, container: P
         ? stacked.height
         : explicitHeight;
     return {
-        boxType: tree.boxType,
+        boxType: { kind: BoxKind.Block, styled },
         dimensions: {
             content: { x, y, width: horizontal.width, height },
             padding: paddingEdges,
@@ -147,14 +166,95 @@ function layoutBlock(tree: BoxTree, styled: StyledNode | undefined, container: P
     };
 }
 
-/** Inline layout is not implemented: the box is empty and its children are laid out inside it. */
-function layoutInline(tree: BoxTree, container: Placement): LayoutBox {
-    const content = { x: container.x, y: container.y, width: 0, height: 0 };
+/**
+ * Sets the text of an anonymous box's inline children in lines (a simplified CSS Inline 3 model):
+ * white space collapses to single spaces, lines break only at spaces, a word wider than the line
+ * overflows on a line of its own, and words on a line share a baseline. Each line is as tall as
+ * its tallest word's line height. Inline elements contribute only their text; their margins,
+ * borders and backgrounds, and any block boxes inside them, are not laid out.
+ */
+function layoutLines(tree: BoxTree, container: Placement): LayoutBox {
+    const boxes: LayoutBox[] = [];
+    let y = container.y;
+    for (const line of breakLines(collectWords(tree.children), container.width)) {
+        const ascent = Math.max(...line.map((placed) => placed.metrics.halfLeading + placed.metrics.ascent));
+        const descent = Math.max(...line.map((placed) => placed.metrics.descent + placed.metrics.halfLeading));
+        const baseline = y + ascent;
+        for (const placed of line) {
+            const content = {
+                x: container.x + placed.x,
+                y: baseline - placed.metrics.ascent,
+                width: placed.width,
+                height: placed.metrics.ascent + placed.metrics.descent,
+            };
+            boxes.push({
+                boxType: { kind: BoxKind.Text, styled: placed.word.styled, text: placed.word.text },
+                dimensions: { content, padding: noEdges, border: noEdges, margin: noEdges },
+                children: [],
+            });
+        }
+        y = baseline + descent;
+    }
+    const content = { x: container.x, y: container.y, width: container.width, height: y - container.y };
     return {
-        boxType: tree.boxType,
+        boxType: { kind: BoxKind.Anonymous },
         dimensions: { content, padding: noEdges, border: noEdges, margin: noEdges },
-        children: layoutStackedChildren(tree.children, content).boxes,
+        children: boxes,
     };
+}
+
+/** The words of every text node under `boxes`, in document order. */
+function collectWords(boxes: readonly BoxTree[]): Word[] {
+    const words: Word[] = [];
+    let isAfterSpace = false;
+    const visit = (box: BoxTree) => {
+        if (box.boxType.kind !== BoxKind.Inline) {
+            return;
+        }
+        const { styled } = box.boxType;
+        if (styled.node.kind !== NodeKind.Text) {
+            box.children.forEach(visit);
+            return;
+        }
+        for (const piece of styled.node.text.split(/(\s+)/)) {
+            if (/^\s+$/.test(piece)) {
+                isAfterSpace = true;
+            } else if (piece !== "") {
+                words.push({ text: piece, styled, isAfterSpace });
+                isAfterSpace = false;
+            }
+        }
+    };
+    boxes.forEach(visit);
+    return words;
+}
+
+/** Greedy line breaking: each word goes on the current line unless it would overflow after a space. */
+function breakLines(words: readonly Word[], lineWidth: number): PlacedWord[][] {
+    const lines: PlacedWord[][] = [];
+    let line: PlacedWord[] = [];
+    let x = 0;
+    for (const word of words) {
+        const fontSize = fontSizeOf(word.styled);
+        const metrics = fontMetrics(fontSize);
+        const width = textWidth(word.text, fontSize);
+        const canBreakBefore = line.length > 0 && word.isAfterSpace;
+        let gap = canBreakBefore
+            ? metrics.advance
+            : 0;
+        if (canBreakBefore && x + gap + width > lineWidth) {
+            lines.push(line);
+            line = [];
+            x = 0;
+            gap = 0;
+        }
+        line.push({ word, x: x + gap, width, metrics });
+        x += gap + width;
+    }
+    if (line.length > 0) {
+        lines.push(line);
+    }
+    return lines;
 }
 
 function layoutStackedChildren(children: readonly BoxTree[], area: Placement) {

@@ -7,6 +7,7 @@ address, article, aside, footer, header, main, nav, section, figure, figcaption,
 fieldset, table, tr, td, th { display: block }
 head, title, meta, link, style, script, template { display: none }
 body { margin: 8px }
+h1 { font-size: 32px; margin-top: 21.44px; margin-bottom: 21.44px }
 `;
 
 function parseUserAgentStylesheet(): Stylesheet {

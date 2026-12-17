@@ -4,7 +4,15 @@ import { parseCss } from "../css/css.ts";
 import { ValueKind, type CssValue, type Stylesheet } from "../css/types.ts";
 import { createElement, createText } from "../dom/dom.ts";
 import type { ElementNode } from "../dom/types.ts";
-import { displayOf, lookup, matchesSelector, styleTree, userAgentStylesheet } from "./style.ts";
+import {
+    displayOf,
+    fontSizeOf,
+    lookup,
+    matchesSelector,
+    styleTree,
+    textColorOf,
+    userAgentStylesheet,
+} from "./style.ts";
 
 function stylesheet(source: string): Stylesheet {
     const result = parseCss(source);
@@ -41,14 +49,33 @@ test("a later stylesheet beats a more specific selector in an earlier one", () =
     assert.deepEqual(styled.specifiedValues.get("width"), px(2));
 });
 
-test("mirrors the DOM and leaves text nodes unstyled", () => {
+test("mirrors the DOM; text nodes take only inherited values and stay inline", () => {
     const tree = createElement("div", new Map(), [createText("hi"), createElement("span")]);
-    const styled = styleTree(tree, [stylesheet("* { display: block }")]);
+    const styled = styleTree(tree, [stylesheet("* { display: block; width: 5px; color: red }")]);
     const [text, span, ...rest] = styled.children;
     assert.ok(text && span && rest.length === 0);
-    assert.equal(text.specifiedValues.size, 0);
+    assert.deepEqual([...text.specifiedValues.keys()], ["color"]);
     assert.equal(displayOf(text), "inline");
     assert.equal(displayOf(span), "block");
+});
+
+test("color and font-size inherit from the nearest ancestor that sets them", () => {
+    const tree = createElement("div", new Map([["class", "outer"]]), [
+        createElement("p", new Map([["class", "inner"]]), [createText("hi")]),
+    ]);
+    const styled = styleTree(tree, [stylesheet(".outer { color: red; font-size: 20px; width: 9px } .inner { color: blue }")]);
+    const paragraph = styled.children[0];
+    const text = paragraph?.children[0];
+    assert.ok(paragraph && text);
+    assert.deepEqual(textColorOf(text), { red: 0, green: 0, blue: 255, alpha: 255 });
+    assert.equal(fontSizeOf(text), 20);
+    assert.equal(paragraph.specifiedValues.get("width"), undefined, "width is not inherited");
+});
+
+test("text defaults to black at the medium font size", () => {
+    const styled = styleTree(createText("hi"), []);
+    assert.deepEqual(textColorOf(styled), { red: 0, green: 0, blue: 0, alpha: 255 });
+    assert.equal(fontSizeOf(styled), 16);
 });
 
 test("display defaults to inline and ignores unknown keywords", () => {
@@ -72,4 +99,5 @@ test("the user-agent stylesheet makes structural elements block and hides metada
     assert.equal(display("body"), "block");
     assert.equal(display("head"), "none");
     assert.equal(display("span"), "inline");
+    assert.equal(fontSizeOf(styleTree(createElement("h1"), [userAgentStylesheet])), 32);
 });

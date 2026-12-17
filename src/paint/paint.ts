@@ -1,13 +1,14 @@
 import { ChannelLimit, RgbaChannel, ValueKind, type Color } from "../css/types.ts";
 import { borderBox } from "../layout/layout.ts";
 import { BoxKind, type LayoutBox, type Rect, type Viewport } from "../layout/types.ts";
-import { lookup } from "../style/style.ts";
+import { rasterizeText } from "../font/font.ts";
+import { fontSizeOf, lookup, textColorOf } from "../style/style.ts";
 import { bytesPerPixel, DisplayCommandKind, type Canvas, type DisplayCommand } from "./types.ts";
 
 /**
  * Lists the drawing operations for a laid-out tree: for each box, its background over the border
  * box, then its borders, then its children. Borders are drawn wherever `border-color` is set
- * (there is no `border-style` yet). Text is not painted.
+ * (there is no `border-style` yet). Text boxes draw their glyphs in the text color.
  */
 export function buildDisplayList(root: LayoutBox | undefined): DisplayCommand[] {
     const commands: DisplayCommand[] = [];
@@ -30,6 +31,14 @@ export function paint(commands: readonly DisplayCommand[], viewport: Viewport): 
 }
 
 function appendBoxCommands(box: LayoutBox, commands: DisplayCommand[]): void {
+    const { boxType } = box;
+    if (boxType.kind === BoxKind.Text) {
+        const color = textColorOf(boxType.styled);
+        for (const rect of rasterizeText(boxType.text, box.dimensions.content, fontSizeOf(boxType.styled))) {
+            commands.push({ kind: DisplayCommandKind.SolidColor, color, rect });
+        }
+        return;
+    }
     const background = colorOf(box, ["background-color", "background"]);
     const area = borderBox(box.dimensions);
     if (background) {
@@ -55,8 +64,9 @@ function appendBoxCommands(box: LayoutBox, commands: DisplayCommand[]): void {
     }
 }
 
+/** A box's own color property; anonymous and text boxes have no background or border. */
 function colorOf(box: LayoutBox, names: readonly string[]): Color | undefined {
-    if (box.boxType.kind === BoxKind.Anonymous) {
+    if (box.boxType.kind !== BoxKind.Block) {
         return undefined;
     }
     const value = lookup(box.boxType.styled, names, { kind: ValueKind.Keyword, keyword: "none" });

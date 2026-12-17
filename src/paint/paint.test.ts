@@ -46,6 +46,16 @@ test("paints backgrounds, then borders, parents before children", () => {
     assert.deepEqual(pixelAt(canvas, 6, 4), white, "below the div is unpainted");
 });
 
+test("paints text in its color, glyph pixel by glyph pixel", () => {
+    // At 8px a font unit is 1px: the line's baseline is 8px down, so the em box starts at y = 1
+    // and the bar of "-" (glyph row 3) covers y = 4, x = 0 to 4.
+    const canvas = render("<div>-</div>", "div { display: block; font-size: 8px; color: red }");
+    assert.deepEqual(pixelAt(canvas, 0, 4), red);
+    assert.deepEqual(pixelAt(canvas, 4, 4), red);
+    assert.deepEqual(pixelAt(canvas, 5, 4), white);
+    assert.deepEqual(pixelAt(canvas, 2, 3), white);
+});
+
 test("skips boxes without colors and clips to the canvas", () => {
     const list = buildDisplayList(undefined);
     assert.deepEqual(list, []);

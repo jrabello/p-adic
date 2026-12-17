@@ -5,6 +5,7 @@ export const BoxKind = {
     Block: "block",
     Inline: "inline",
     Anonymous: "anonymous",
+    Text: "text",
 } as const;
 export type BoxKind = (typeof BoxKind)[keyof typeof BoxKind];
 
@@ -31,14 +32,19 @@ export type Dimensions = {
     readonly margin: EdgeSizes;
 };
 
-export type BoxType =
+/**
+ * What a laid-out box is. Inline boxes do not appear here: their text is laid out as `Text` boxes
+ * inside the anonymous box that holds them.
+ */
+export type LayoutBoxType =
     | { readonly kind: typeof BoxKind.Block; readonly styled: StyledNode }
-    | { readonly kind: typeof BoxKind.Inline; readonly styled: StyledNode }
-    /** Generated to hold a run of inline children of a block box. */
-    | { readonly kind: typeof BoxKind.Anonymous };
+    /** Generated to hold a run of inline children of a block box; it lays them out in lines. */
+    | { readonly kind: typeof BoxKind.Anonymous }
+    /** One word on a line. `styled` is the text node it came from, which carries its color and font. */
+    | { readonly kind: typeof BoxKind.Text; readonly styled: StyledNode; readonly text: string };
 
 export type LayoutBox = {
-    readonly boxType: BoxType;
+    readonly boxType: LayoutBoxType;
     readonly dimensions: Dimensions;
     readonly children: readonly LayoutBox[];
 };
