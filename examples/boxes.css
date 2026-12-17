@@ -1,0 +1,9 @@
+/* Only single-value properties are supported, so margins use longhands where sides differ. */
+body { margin: 0 }
+.outer { width: 600px; margin-top: 40px; margin-left: auto; margin-right: auto; padding: 20px; background: #f4f1ea; border-width: 4px; border-color: #e0a526 }
+.header { height: 60px; background: #2f6f8f; margin-bottom: 20px }
+.row { height: 80px; margin: 10px; padding: 10px }
+.a { background: #c0392b; width: 300px }
+.b { background: #27ae60; height: auto; border-width: 2px; border-color: #145a32 }
+.inner { width: 200px; height: 100px; margin-left: auto; background: #f1c40f }
+.c { background: #8e44ad; margin-left: auto; width: 250px }
